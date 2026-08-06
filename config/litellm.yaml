@@ -1,0 +1,53 @@
+# LiteLLM Model Routing Configuration
+# All agents use descriptive aliases (planning-llm, coding-llm, expert-llm) — never model-specific strings.
+# To switch models: change the litellm_params for the alias. No agent code changes needed.
+
+model_list:
+  # ── planning-llm — reasoning, JSON output, task decomposition, test writing ──
+  # Using qwen2.5-coder:14b via Ollama — fast, reliable structured JSON output, no thinking chain.
+  # phi-4-reasoning was tried but exhausts tokens on internal thinking before producing output locally.
+  # Prerequisite: ollama pull qwen2.5-coder:14b
+  - model_name: planning-llm
+    litellm_params:
+      model: ollama/qwen2.5-coder:14b
+      api_base: http://localhost:11434
+
+  # Alternative: phi-4-reasoning via MLX (256K context, deep CoT reasoning)
+  # Useful for complex architectural analysis but too slow for structured JSON tasks.
+  # Requires MLX server running: mlx_lm.server --model mlx-community/phi-4-reasoning-4bit --port 13001
+  # - model_name: planning-llm
+  #   litellm_params:
+  #     model: openai/mlx-community/phi-4-reasoning-4bit
+  #     api_base: http://127.0.0.1:13001/v1
+  #     api_key: none
+  #     custom_llm_provider: openai
+
+  # ── coding-llm — agentic multi-file Java editing, tool use, surgical edits ──
+  # macOS: MLX LM on port 13002 (SEPARATE dedicated process — mlx_lm.server is single-model)
+  - model_name: coding-llm
+    litellm_params:
+      model: openai/mlx-community/Devstral-Small-2507-4bit
+      api_base: http://127.0.0.1:13002/v1
+      api_key: none
+      custom_llm_provider: openai
+
+  # Windows fallback for coding-llm:
+  # - model_name: coding-llm
+  #   litellm_params:
+  #     model: ollama/devstral
+  #     api_base: http://localhost:11434
+
+  # ── expert-llm — Claude via SAP hai proxy (overseer, code review) ──────────
+  # Credentials loaded from .env (HAI_BASE_URL, HAI_API_KEY)
+  - model_name: expert-llm
+    litellm_params:
+      model: anthropic/claude-sonnet-4-5
+      api_base: os.environ/HAI_BASE_URL
+      api_key: os.environ/HAI_API_KEY
+
+general_settings:
+  default_model_alias: planning-llm
+
+# Logging: set to DEBUG to trace routing decisions
+litellm_settings:
+  set_verbose: false

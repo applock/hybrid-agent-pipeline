@@ -1,0 +1,69 @@
+name: Local Agent Pipeline
+version: 1.0.0
+schema: v1
+
+# Session history — shows Past Sessions panel in VS Code Continue sidebar
+sessionOptions:
+  enabled: true
+  storeSessionTitle: true
+
+models:
+  # ── General chat / editing ─────────────────────────────────────────────────
+
+  # planning-llm: qwen2.5-coder:14b via Ollama → LiteLLM alias
+  # Fast structured JSON, reliable for code Q&A, explanations, refactoring suggestions
+  - name: Local (planning-llm / qwen2.5-coder:14b)
+    provider: openai
+    model: planning-llm
+    apiBase: http://localhost:4000/v1
+    apiKey: local
+    roles:
+      - chat
+      - edit
+
+  # coding-llm: Devstral-Small-2507 via MLX → LiteLLM alias
+  # Agentic multi-file code editing, surgical changes — same model the pipeline uses
+  - name: Local (coding-llm / Devstral-2507)
+    provider: openai
+    model: coding-llm
+    apiBase: http://localhost:4000/v1
+    apiKey: local
+    roles:
+      - chat
+      - edit
+
+  # expert-llm: Claude via hai proxy → LiteLLM alias
+  # Architecture questions, complex debugging, code review
+  - name: Claude Expert (via hai)
+    provider: openai
+    model: expert-llm
+    apiBase: http://localhost:4000/v1
+    apiKey: local
+    roles:
+      - chat
+
+  # Direct Ollama models (available without LiteLLM running)
+  - name: Llama 3.1 8B (direct Ollama)
+    provider: ollama
+    model: llama3.1:8b
+    roles:
+      - chat
+      - edit
+      - apply
+
+# ── Inline autocomplete ────────────────────────────────────────────────────────
+# qwen2.5-coder:1.5b is fast and small — ideal for single-line completions.
+# Switch to planning-llm for multi-line / context-aware completions.
+tabAutocomplete:
+  model:
+    name: Autocomplete (qwen2.5-coder:1.5b)
+    provider: ollama
+    model: qwen2.5-coder:1.5b-base
+  multilineCompletions: auto
+
+# ── Embeddings (for @codebase context search) ─────────────────────────────────
+# nomic-embed-text is purpose-built for embeddings — much better than using
+# a chat model for this. Requires: ollama pull nomic-embed-text
+embeddingsProvider:
+  provider: ollama
+  model: nomic-embed-text:latest

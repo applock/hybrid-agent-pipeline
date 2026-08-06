@@ -1,0 +1,538 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Agent Pipeline</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🚀</text></svg>" />
+<style>
+  /* ── Dark theme (default) ── */
+  :root {
+    --bg: #0f1117; --surface: #1a1d27; --surface2: #222638;
+    --border: #2d3148; --accent: #5b6af0; --accent-dim: #3d4a99;
+    --success: #22c55e; --warn: #f59e0b; --error: #ef4444;
+    --info: #38bdf8; --text: #e2e8f0; --text-dim: #64748b;
+    --font-mono: 'JetBrains Mono', 'Fira Code', monospace;
+  }
+  /* ── Light theme ── */
+  [data-theme="light"] {
+    --bg: #f8f9fc; --surface: #ffffff; --surface2: #f1f3f8;
+    --border: #dde1ec; --accent: #4f5de8; --accent-dim: #3d4abf;
+    --success: #16a34a; --warn: #d97706; --error: #dc2626;
+    --info: #0284c7; --text: #1e2130; --text-dim: #6b7280;
+  }
+  /* ── System theme: respect OS preference ── */
+  @media (prefers-color-scheme: light) {
+    [data-theme="system"] {
+      --bg: #f8f9fc; --surface: #ffffff; --surface2: #f1f3f8;
+      --border: #dde1ec; --accent: #4f5de8; --accent-dim: #3d4abf;
+      --success: #16a34a; --warn: #d97706; --error: #dc2626;
+      --info: #0284c7; --text: #1e2130; --text-dim: #6b7280;
+    }
+  }
+  /* ── Theme switcher button ── */
+  .btn-theme { background: none; border: 1px solid var(--border); color: var(--text-dim); border-radius: 6px; padding: 0 10px; font-size: 12px; cursor: pointer; font-weight: 500; height: 30px; line-height: 28px; }
+  .btn-theme:hover { border-color: var(--accent); color: var(--text); }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: -apple-system, sans-serif; height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
+
+  /* ── Top bar ── */
+  .topbar { background: var(--surface); border-bottom: 1px solid var(--border); padding: 0 16px; display: flex; align-items: center; gap: 8px; height: 52px; flex-shrink: 0; }
+  .topbar h1 { font-size: 13px; font-weight: 600; letter-spacing: 0.5px; color: var(--text-dim); text-transform: uppercase; }
+  .btn-new { background: var(--accent); color: #fff; border: 1px solid var(--accent); border-radius: 6px; padding: 0 14px; font-size: 12px; cursor: pointer; font-weight: 500; height: 30px; line-height: 28px; white-space: nowrap; min-width: 80px; text-align: center; }
+  /* System stats graphs */
+  /* Topbar right group — graphs + buttons all equally spaced */
+  .btn-new:disabled { opacity: 0.4; cursor: not-allowed; }
+  .btn-history { background: none; border: 1px solid var(--border); color: var(--text-dim); border-radius: 6px; padding: 0 14px; font-size: 12px; cursor: pointer; font-weight: 500; height: 30px; line-height: 28px; white-space: nowrap; min-width: 80px; text-align: center; }
+  .btn-history:hover { border-color: var(--accent); color: var(--text); }
+  .btn-config { background: rgba(128,128,128,.08); border: 1px solid var(--border); color: var(--text-dim); border-radius: 6px; padding: 0 14px; font-size: 12px; cursor: pointer; font-weight: 500; height: 30px; line-height: 28px; white-space: nowrap; min-width: 80px; text-align: center; }
+  .btn-config:hover { border-color: var(--accent); color: var(--text); }
+  /* Code base path pill in topbar */
+  .codepath-pill { display: flex; align-items: center; gap: 6px; background: var(--surface2); border: 1px solid var(--border); border-radius: 5px; padding: 3px 8px; font-size: 11px; font-family: var(--font-mono); color: var(--text-dim); cursor: pointer; max-width: 280px; overflow: hidden; }
+  .codepath-pill:hover { border-color: var(--accent); color: var(--text); }
+  .codepath-pill .cp-icon { flex-shrink: 0; }
+  .codepath-pill .cp-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .codepath-pill.unset { border-color: var(--error); color: var(--error); }
+  .codepath-pill .cp-repos { font-size: 10px; color: var(--success); flex-shrink: 0; }
+
+  /* ── Settings panel (slide from right, like history) ── */
+  .settings-panel { position: fixed; right: 0; top: 52px; bottom: 0; width: 420px; background: var(--surface); border-left: 1px solid var(--border); display: flex; flex-direction: column; z-index: 51; transform: translateX(100%); transition: transform 0.2s ease; }
+  .settings-panel.open { transform: translateX(0); }
+  .settings-header { padding: 14px 16px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; flex-shrink: 0; }
+  .settings-header h2 { font-size: 13px; font-weight: 600; }
+  .settings-body { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 16px; }
+  .settings-field label { display: block; font-size: 11px; color: var(--text-dim); font-weight: 600; text-transform: uppercase; letter-spacing: 0.4px; margin-bottom: 6px; }
+  .settings-field input { width: 100%; background: var(--bg); border: 1px solid var(--border); border-radius: 5px; padding: 8px 10px; color: var(--text); font-size: 12px; font-family: var(--font-mono); }
+  .settings-field input:focus { outline: none; border-color: var(--accent); }
+  .settings-field input.error { border-color: var(--error); }
+  .settings-field .field-hint { font-size: 11px; color: var(--text-dim); margin-top: 4px; }
+  .settings-field .field-hint.ok { color: var(--success); }
+  .settings-field .field-hint.err { color: var(--error); }
+  .settings-repos { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
+  .settings-repo-row { display: flex; align-items: center; gap: 6px; font-size: 11px; font-family: var(--font-mono); }
+  .settings-repo-row .repo-status { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+  .repo-status.found { background: var(--success); }
+  .repo-status.missing { background: var(--error); }
+  .settings-footer { padding: 12px 16px; border-top: 1px solid var(--border); display: flex; gap: 8px; }
+  .btn-save-settings { flex: 1; background: var(--accent); color: #fff; border: none; border-radius: 5px; padding: 8px; cursor: pointer; font-weight: 500; font-size: 13px; }
+  .btn-save-settings:hover { background: var(--accent-dim); }
+  .btn-close-settings { background: none; border: 1px solid var(--border); color: var(--text-dim); border-radius: 5px; padding: 8px 14px; cursor: pointer; font-size: 12px; }
+
+  /* ── Setup gate overlay ── */
+  .setup-gate { position: fixed; inset: 0; background: rgba(15,17,23,.92); display: flex; align-items: center; justify-content: center; z-index: 200; }
+  .setup-gate-box { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 28px; width: 460px; display: flex; flex-direction: column; gap: 14px; }
+  .setup-gate-box h2 { font-size: 16px; }
+  .setup-gate-box p { font-size: 13px; color: var(--text-dim); line-height: 1.6; }
+  .setup-gate-box input { width: 100%; background: var(--bg); border: 1px solid var(--border); border-radius: 5px; padding: 9px 12px; color: var(--text); font-size: 13px; font-family: var(--font-mono); }
+  .setup-gate-box input:focus { outline: none; border-color: var(--accent); }
+  .setup-gate-hint { font-size: 11px; color: var(--text-dim); }
+  .setup-gate-hint.ok { color: var(--success); }
+  .setup-gate-hint.err { color: var(--error); }
+  .btn-setup-save { background: var(--accent); color: #fff; border: none; border-radius: 6px; padding: 9px 20px; cursor: pointer; font-weight: 600; font-size: 13px; width: 100%; }
+  .btn-setup-save:hover { background: var(--accent-dim); }
+
+  /* ── History panel ── */
+  .history-panel { position: fixed; right: 0; top: 52px; bottom: 0; width: 360px; background: var(--surface); border-left: 1px solid var(--border); display: flex; flex-direction: column; z-index: 50; transform: translateX(100%); transition: transform 0.2s ease; }
+  .history-panel.open { transform: translateX(0); }
+  .history-header { padding: 12px 16px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; flex-shrink: 0; }
+  .history-header h2 { font-size: 13px; font-weight: 600; }
+  .btn-close-history { background: none; border: none; color: var(--text-dim); font-size: 18px; cursor: pointer; line-height: 1; }
+  .btn-close-history:hover { color: var(--text); }
+  .history-search { padding: 8px 12px; border-bottom: 1px solid var(--border); flex-shrink: 0; }
+  .history-search input { width: 100%; background: var(--bg); border: 1px solid var(--border); border-radius: 5px; padding: 6px 10px; color: var(--text); font-size: 12px; }
+  .history-search input:focus { outline: none; border-color: var(--accent); }
+  .history-search input::placeholder { color: var(--text-dim); }
+  .history-list { flex: 1; overflow-y: auto; padding: 8px; }
+  .history-item { padding: 10px 12px; border-radius: 6px; cursor: pointer; display: flex; flex-direction: column; gap: 4px; border: 1px solid transparent; margin-bottom: 4px; }
+  .history-item:hover { background: var(--surface2); border-color: var(--border); }
+  .history-item.awaiting_approval { border-color: rgba(56,189,248,.3); }
+  .history-item-top { display: flex; align-items: center; gap: 8px; }
+  .history-item-label { font-size: 12px; font-weight: 500; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .history-item-score { font-size: 11px; color: var(--success); font-weight: 600; }
+  .history-item-meta { font-size: 10px; color: var(--text-dim); display: flex; gap: 8px; }
+  .history-item-actions { display: flex; gap: 6px; margin-top: 4px; }
+  .btn-session-open { background: var(--accent); color: #fff; border: none; border-radius: 4px; padding: 3px 8px; font-size: 10px; cursor: pointer; }
+  .btn-session-resume { background: var(--info); color: #fff; border: none; border-radius: 4px; padding: 3px 8px; font-size: 10px; cursor: pointer; }
+  .btn-session-delete { background: none; border: 1px solid var(--border); color: var(--text-dim); border-radius: 4px; padding: 3px 8px; font-size: 10px; cursor: pointer; }
+  .btn-session-delete:hover { border-color: var(--error); color: var(--error); }
+  .history-empty { padding: 24px; text-align: center; color: var(--text-dim); font-size: 12px; }
+  .history-load-more { padding: 8px; text-align: center; }
+  .btn-load-more { background: none; border: 1px solid var(--border); color: var(--text-dim); border-radius: 5px; padding: 5px 14px; font-size: 11px; cursor: pointer; width: 100%; }
+  .btn-load-more:hover { color: var(--text); }
+  /* read-only tab indicator */
+  .tab.readonly { opacity: 0.75; font-style: italic; }
+
+  /* ── Tab bar ── */
+  .tabbar { background: var(--surface); border-bottom: 1px solid var(--border); display: flex; gap: 2px; padding: 0 12px; overflow-x: auto; flex-shrink: 0; min-height: 40px; }
+  .tab { display: flex; align-items: center; gap: 7px; padding: 8px 14px; font-size: 12px; cursor: pointer; border-bottom: 2px solid transparent; color: var(--text-dim); white-space: nowrap; user-select: none; }
+  .tab.active { color: var(--text); border-bottom-color: var(--accent); }
+  .tab .badge { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+  .badge.running, .badge.starting { background: var(--warn); animation: pulse 1.5s infinite; }
+  .badge.awaiting_approval, .badge.awaiting_plan_approval { background: var(--info); animation: pulse 1s infinite; }
+  .badge.done { background: var(--success); }
+  .badge.needs_review, .badge.error { background: var(--error); }
+  .tab .close { margin-left: 4px; color: var(--text-dim); font-size: 15px; line-height: 1; }
+  .tab .close:hover { color: var(--text); }
+  @keyframes pulse { 0%,100%{opacity:1}50%{opacity:.35} }
+
+  /* ── Main panel ── */
+  .main { flex: 1; overflow: hidden; display: flex; flex-direction: column; }
+  .panel { flex: 1; display: flex; flex-direction: column; overflow-y: auto; padding: 16px 20px; gap: 12px; }
+  .empty-state { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; color: var(--text-dim); }
+  .empty-state .big { font-size: 44px; }
+
+  /* ── Pipeline header ── */
+  .pipeline-header { display: flex; align-items: center; gap: 10px; flex-shrink: 0; flex-wrap: wrap; }
+  /* Stage timer */
+  .stage-timer { font-size: 11px; font-family: var(--font-mono); color: var(--warn); min-width: 70px; flex-shrink: 0; }
+  /* Dual timer box */
+  .timer-box { display: flex; flex-direction: column; justify-content: center; gap: 1px; background: var(--surface2); border: 1px solid var(--border); border-radius: 5px; padding: 2px 6px; flex-shrink: 0; min-width: 118px; height: 36px; }
+  .timer-row { display: flex; align-items: center; gap: 5px; font-size: 9px; }
+  .timer-row .t-label { color: var(--text-dim); min-width: 36px; }
+  .timer-row .t-val { font-family: var(--font-mono); color: var(--warn); min-width: 60px; }
+  .timer-row.task .t-val { color: var(--accent); }
+  /* Stop button */
+  .btn-stop { background: none; border: 1px solid var(--error); color: var(--error); border-radius: 6px; padding: 4px 10px; font-size: 11px; cursor: pointer; flex-shrink: 0; margin-left: auto; }
+  .btn-stop:hover { background: var(--error); color: #fff; }
+  /* Token usage pill */
+  .token-pill { display: flex; align-items: center; gap: 6px; font-size: 10px; color: var(--text-dim); background: var(--surface2); border: 1px solid var(--border); border-radius: 5px; padding: 2px 8px; flex-shrink: 0; }
+  .token-pill .ctx-bar { width: 48px; height: 4px; background: var(--border); border-radius: 2px; overflow: hidden; }
+  .token-pill .ctx-fill { height: 100%; border-radius: 2px; background: var(--accent); transition: width .3s ease; }
+  .token-pill .ctx-fill.warn { background: var(--warn); }
+  .token-pill .ctx-fill.danger { background: var(--error); }
+  /* Dual token box */
+  .token-box { display: flex; flex-direction: column; justify-content: center; gap: 1px; background: var(--surface2); border: 1px solid var(--border); border-radius: 5px; padding: 2px 6px; flex-shrink: 0; min-width: 150px; height: 36px; }
+  .token-row { display: flex; align-items: center; gap: 5px; font-size: 9px; }
+  .token-row .tk-label { color: var(--text-dim); min-width: 46px; }
+  .token-row .tk-val { color: var(--text); font-family: var(--font-mono); min-width: 38px; }
+  .token-row .ctx-bar { width: 34px; height: 2px; background: var(--border); border-radius: 2px; overflow: hidden; flex-shrink: 0; }
+  .token-row .ctx-fill { height: 100%; border-radius: 2px; background: var(--accent); }
+  .token-row .ctx-fill.warn { background: var(--warn); }
+  .token-row .ctx-fill.danger { background: var(--error); }
+  .token-row.expert .ctx-fill { background: var(--info); }
+  /* Busy spinner */
+  .busy-spinner { width: 13px; height: 13px; border: 2px solid var(--border); border-top-color: var(--accent); border-radius: 50%; animation: spin .7s linear infinite; flex-shrink: 0; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .pipeline-title { font-size: 15px; font-weight: 600; }
+  .status-pill { padding: 2px 9px; border-radius: 10px; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.4px; }
+  .status-pill.running, .status-pill.starting { background: rgba(245,158,11,.15); color: var(--warn); }
+  .status-pill.awaiting_approval { background: rgba(56,189,248,.15); color: var(--info); }
+  .status-pill.awaiting_plan_approval { background: rgba(245,158,11,.15); color: var(--warn); }
+  .status-pill.done { background: rgba(34,197,94,.15); color: var(--success); }
+  .status-pill.needs_review, .status-pill.error { background: rgba(239,68,68,.15); color: var(--error); }
+
+  /* ── Stage pipeline ── */
+  .stages-wrap { overflow-x: auto; flex-shrink: 0; }
+  .stages { display: flex; gap: 4px; width: 100%; padding: 2px 0; }
+  .stage { padding: 6px 6px; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; font-size: 10px; position: relative; flex: 1; min-width: 0; text-align: center; overflow: hidden; transition: background .2s, border-color .2s; }
+  .stage .sname { color: var(--text-dim); margin-bottom: 2px; font-size: 10px; }
+  .stage .sstatus { font-weight: 700; font-size: 10px; }
+  .stage.done { background: rgba(34,197,94,.08); border-color: rgba(34,197,94,.3); }
+  .stage.done .sname { color: #16a34a; }
+  .stage.done .sstatus { color: var(--success); }
+  .stage.active { background: rgba(251,191,36,.08); border-color: rgba(251,191,36,.4); }
+  .stage.active .sstatus { color: var(--warn); }
+  .stage.awaiting { background: rgba(249,115,22,.1); border-color: rgba(249,115,22,.4); }
+  .stage.awaiting .sname { color: #ea580c; }
+  .stage.awaiting .sstatus { color: #f97316; }
+  .stage.pending .sstatus { color: var(--text-dim); }
+  .stage.error .sstatus { color: var(--error); }
+
+  /* ── Approval panel ── */
+  .approval-panel { background: var(--surface2); border: 1px solid var(--info); border-radius: 8px; padding: 16px; display: flex; flex-direction: column; gap: 12px; flex-shrink: 0; }
+  .approval-panel.plan-approval { border-color: var(--warn); }
+  .approval-title { color: var(--info); font-weight: 600; font-size: 13px; }
+  .approval-title.plan { color: var(--warn); }
+  .approval-summary { font-size: 13px; }
+  .approval-section { font-size: 12px; color: var(--text-dim); margin-bottom: 4px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.4px; }
+  .approval-list { font-size: 12px; padding-left: 14px; }
+  .approval-list li { margin-bottom: 3px; }
+  .approval-feedback { width: 100%; background: var(--bg); border: 1px solid var(--border); border-radius: 5px; color: var(--text); padding: 8px 10px; font-size: 12px; resize: vertical; min-height: 64px; font-family: inherit; }
+  .approval-feedback:focus { outline: none; border-color: var(--accent); }
+  .approval-actions { display: flex; gap: 8px; justify-content: flex-end; }
+  .btn-feedback { background: none; border: 1px solid var(--border); color: var(--text-dim); border-radius: 5px; padding: 6px 12px; cursor: pointer; font-size: 12px; }
+  .btn-feedback:hover { border-color: var(--warn); color: var(--warn); }
+  .btn-approve { background: var(--success); color: #fff; border: none; border-radius: 5px; padding: 6px 16px; cursor: pointer; font-size: 12px; font-weight: 600; }
+  .btn-approve:hover { background: #16a34a; }
+  .btn-approve:disabled { opacity: 0.4; cursor: not-allowed; background: var(--success); }
+  /* Clarification question cards */
+  .clarification-section { margin-bottom: 12px; }
+  .clarification-header { font-size: 11px; font-weight: 600; color: var(--warn); margin-bottom: 8px; display: flex; align-items: center; gap: 6px; }
+  .clarification-card { background: var(--bg); border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: 6px; padding: 10px 12px; margin-bottom: 8px; }
+  .clarification-card.answered { border-left-color: var(--success); }
+  .clarification-question { font-size: 12px; color: var(--text); font-weight: 500; margin-bottom: 8px; }
+  .clarification-options { display: flex; flex-direction: column; gap: 4px; }
+  .clarification-option { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 4px; cursor: pointer; border: 1px solid transparent; font-size: 11px; color: var(--text-dim); }
+  .clarification-option:hover { background: var(--surface2); border-color: var(--border); }
+  .clarification-option.selected { background: rgba(91,106,240,.1); border-color: var(--accent); color: var(--text); }
+  .clarification-option input[type=radio] { accent-color: var(--accent); flex-shrink: 0; }
+  .clarification-custom { display: flex; align-items: center; gap: 6px; margin-top: 4px; }
+  .clarification-custom input[type=text] { flex: 1; background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 4px 8px; color: var(--text); font-size: 11px; font-family: var(--font-mono); }
+  .clarification-custom input[type=text]:focus { outline: none; border-color: var(--accent); }
+  .clarification-skip { font-size: 10px; color: var(--text-dim); cursor: pointer; text-decoration: underline; margin-top: 6px; display: inline-block; }
+
+  /* ── Score bar ── */
+  .score-bar { display: flex; align-items: center; gap: 10px; font-size: 12px; flex-shrink: 0; }
+  .score-track { flex: 1; height: 5px; background: var(--border); border-radius: 3px; overflow: hidden; }
+  .score-fill { height: 100%; background: var(--success); border-radius: 3px; transition: width .4s ease; }
+
+  /* ── Log ── */
+  .log-wrap { flex: 1; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; display: flex; flex-direction: column; min-height: 0; }
+  .log-header { padding: 7px 12px; border-bottom: 1px solid var(--border); font-size: 11px; color: var(--text-dim); display: flex; justify-content: space-between; align-items: center; flex-shrink: 0; }
+  .btn-log-clear { background: none; border: none; color: var(--text-dim); cursor: pointer; font-size: 11px; }
+  .btn-log-copy { background: none; border: 1px solid var(--border); color: var(--text-dim); cursor: pointer; font-size: 11px; border-radius: 4px; padding: 1px 7px; }
+  .btn-log-copy:hover { border-color: var(--accent); color: var(--text); }
+  .btn-log-copy.copied { border-color: var(--success); color: var(--success); }
+  .btn-log-clear:hover { color: var(--text); }
+  .log-body { flex: 1; overflow-y: auto; padding: 8px 12px; font-family: var(--font-mono); font-size: 11px; line-height: 1.6; }
+  .log-body .ln { white-space: pre-wrap; word-break: break-all; }
+  .ln.info { color: var(--text); }
+  .ln.warn { color: var(--warn); }
+  .ln.err { color: var(--error); }
+  .ln.ok { color: var(--success); font-weight: 600; }
+  .ln.gate { color: var(--info); }
+  .ln.reasoning { color: var(--text-dim); font-style: italic; border-left: 2px solid var(--accent); padding-left: 6px; background: rgba(91,106,240,.04); }
+
+  /* ── Modal ── */
+  .modal-overlay { position: fixed; inset: 0; background: rgba(0,0,0,.65); display: flex; align-items: center; justify-content: center; z-index: 100; }
+  .modal { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 22px; width: 440px; }
+  .modal h2 { font-size: 14px; margin-bottom: 14px; }
+  .modal-tabs { display: flex; gap: 0; margin-bottom: 14px; }
+  .modal-tab { flex: 1; padding: 7px; text-align: center; font-size: 12px; cursor: pointer; background: var(--bg); border: 1px solid var(--border); color: var(--text-dim); }
+  .modal-tab:first-child { border-radius: 5px 0 0 5px; }
+  .modal-tab:last-child { border-radius: 0 5px 5px 0; }
+  .modal-tab.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .modal input { width: 100%; background: var(--bg); border: 1px solid var(--border); border-radius: 5px; padding: 8px 10px; color: var(--text); font-size: 13px; margin-bottom: 14px; }
+  .modal input:focus { outline: none; border-color: var(--accent); }
+  .modal textarea { width: 100%; background: var(--bg); border: 1px solid var(--border); border-radius: 5px; padding: 8px 10px; color: var(--text); font-size: 12px; margin-bottom: 14px; resize: vertical; min-height: 100px; font-family: inherit; }
+  .modal textarea:focus { outline: none; border-color: var(--accent); }
+  /* @-mention file chip — accent colored inline reference */
+  .at-chip { color: var(--accent); font-weight: 500; background: rgba(91,106,240,.12); border-radius: 3px; padding: 1px 4px; white-space: nowrap; display: inline-block; }
+  /* Shared contenteditable input — replaces textarea for @-mention support */
+  .at-input { display: block; width: 100%; background: var(--bg); border: 1px solid var(--border); border-radius: 5px; padding: 8px 10px; color: var(--text); font-size: 12px; font-family: inherit; outline: none; overflow-y: auto; white-space: pre-wrap; word-break: break-word; cursor: text; }
+  .at-input:focus { border-color: var(--accent); }
+  .at-input.modal-input { margin-bottom: 14px; min-height: 100px; max-height: 260px; }
+  .at-input.feedback-input { min-height: 64px; max-height: 160px; resize: vertical; }
+  .at-input:empty::before { content: attr(data-placeholder); color: var(--text-dim); pointer-events: none; }
+  /* @-mention dropdown — reuses jira-dropdown vars */
+  .at-mention-dropdown { position: fixed; background: var(--surface2); border: 1px solid var(--border); border-radius: 6px; z-index: 500; min-width: 320px; max-width: 480px; max-height: 220px; overflow-y: auto; box-shadow: 0 8px 24px rgba(0,0,0,.35); }
+  .at-mention-item { display: flex; align-items: center; gap: 10px; padding: 7px 12px; cursor: pointer; border-bottom: 1px solid var(--border); }
+  .at-mention-item:last-child { border-bottom: none; }
+  .at-mention-item:hover, .at-mention-item.active { background: var(--bg); }
+  .at-mention-item-icon { font-size: 12px; flex-shrink: 0; color: var(--text-dim); }
+  .at-mention-item-name { font-size: 12px; font-weight: 600; color: var(--accent); white-space: nowrap; }
+  .at-mention-item-path { font-size: 10px; color: var(--text-dim); font-family: var(--font-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .modal-actions { display: flex; gap: 8px; justify-content: flex-end; }
+  /* Jira live-search dropdown */
+  .jira-search-wrap { position: relative; margin-bottom: 14px; }
+  .jira-search-wrap input { margin-bottom: 0; }
+  .jira-dropdown { position: absolute; top: 100%; left: 0; right: 0; background: var(--surface2); border: 1px solid var(--border); border-top: none; border-radius: 0 0 5px 5px; z-index: 200; max-height: 220px; overflow-y: auto; }
+  .jira-dropdown-item { padding: 7px 10px; cursor: pointer; border-bottom: 1px solid var(--border); }
+  .jira-dropdown-item:last-child { border-bottom: none; }
+  .jira-dropdown-item:hover { background: var(--bg); }
+  .jira-dropdown-id { font-size: 11px; font-weight: 600; color: var(--accent); font-family: var(--font-mono); }
+  .jira-dropdown-summary { font-size: 11px; color: var(--text); margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .jira-dropdown-meta { font-size: 10px; color: var(--text-dim); margin-top: 1px; }
+  .jira-status-hint { font-size: 10px; color: var(--text-dim); margin-top: 4px; }
+  .jira-status-hint.warn { color: var(--warn); }
+  /* Jira ticket preview */
+  .jira-ticket-preview { margin-top: 8px; background: var(--surface2); border: 1px solid var(--border); border-radius: 6px; padding: 10px 12px; display: none; }
+  .jira-ticket-preview.visible { display: block; }
+  .jira-ticket-header { display: flex; align-items: baseline; gap: 8px; margin-bottom: 4px; flex-wrap: wrap; }
+  .jira-ticket-id { font-size: 11px; font-weight: 700; color: var(--accent); font-family: var(--font-mono); white-space: nowrap; flex-shrink: 0; }
+  .jira-ticket-summary { font-size: 13px; color: var(--text); font-weight: 500; line-height: 1.3; }
+  .jira-ticket-meta { font-size: 10px; color: var(--text-dim); margin-bottom: 8px; display: flex; gap: 8px; flex-wrap: wrap; }
+  .jira-ticket-meta span { background: var(--bg); border: 1px solid var(--border); border-radius: 3px; padding: 1px 6px; }
+  .jira-ticket-fetching { font-size: 11px; color: var(--text-dim); display: flex; align-items: center; gap: 8px; padding: 6px 0; }
+  .jira-subtask-list { display: flex; flex-direction: column; gap: 0; max-height: 180px; overflow-y: auto; border: 1px solid var(--border); border-radius: 5px; background: var(--bg); }
+  .jira-subtask-item { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-bottom: 1px solid var(--border); cursor: pointer; }
+  .jira-subtask-item:last-child { border-bottom: none; }
+  .jira-subtask-item:hover { background: var(--surface2); }
+  .jira-subtask-item input[type=checkbox] { accent-color: var(--accent); width: 14px; height: 14px; flex-shrink: 0; cursor: pointer; }
+  .jira-subtask-label { font-size: 11px; color: var(--text); line-height: 1.4; flex: 1; }
+  .jira-subtask-label code { font-size: 10px; color: var(--accent); font-family: var(--font-mono); margin-right: 4px; }
+  /* Guidelines section */
+  .guidelines-section { border-top: 1px solid var(--border); margin-top: 4px; padding-top: 12px; margin-bottom: 12px; }
+  .guidelines-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+  .guidelines-title { font-size: 12px; font-weight: 600; color: var(--text-dim); }
+  .guidelines-list { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; }
+  .guideline-row { display: flex; align-items: center; gap: 8px; padding: 5px 8px; background: var(--bg); border: 1px solid var(--border); border-radius: 4px; }
+  .guideline-row input[type=checkbox] { accent-color: var(--accent); flex-shrink: 0; }
+  .guideline-row-name { font-size: 11px; color: var(--text); flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .guideline-row-preview { font-size: 10px; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 2; }
+  .guideline-row-del { background: none; border: none; color: var(--text-dim); cursor: pointer; font-size: 13px; padding: 0 2px; flex-shrink: 0; }
+  .guideline-row-del:hover { color: var(--error); }
+  .guidelines-upload { display: flex; align-items: center; gap: 6px; }
+  .btn-cancel { background: none; border: 1px solid var(--border); color: var(--text-dim); border-radius: 5px; padding: 6px 12px; cursor: pointer; font-size: 12px; }
+  .btn-start { background: var(--accent); color: #fff; border: none; border-radius: 5px; padding: 6px 14px; cursor: pointer; font-weight: 500; font-size: 12px; }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <h1>⚡ Agent Pipeline</h1>
+  <!-- Code base path pill — click to open coding folder settings -->
+  <div class="codepath-pill" id="codepath-pill" onclick="openSettings()" title="Click to configure coding folder">
+    <span class="cp-icon">📁</span>
+    <span class="cp-text" id="codepath-text">loading...</span>
+    <span class="cp-repos" id="codepath-repos"></span>
+  </div>
+  <!-- MCP button — same pill style as coding folder -->
+  <div class="codepath-pill" onclick="toggleMcpPanel()" title="MCP Servers — tool augmentation for agents">
+    <span class="cp-icon">🔌</span>
+    <span class="cp-text">MCP</span>
+    <span class="cp-repos" id="mcp-btn-count"></span>
+  </div>
+  <div id="topbar-right" style="display:flex;align-items:center;gap:8px;margin-left:auto">
+    <canvas id="cpu-graph" width="80" height="30" title="CPU usage" style="border-radius:4px;border:1px solid var(--border);background:var(--surface2);display:block;cursor:default"></canvas>
+    <canvas id="mem-graph" width="80" height="30" title="Memory usage" style="border-radius:4px;border:1px solid var(--border);background:var(--surface2);display:block;cursor:default"></canvas>
+    <button class="btn-new" id="btn-new" onclick="showModal()">+ New Task</button>
+    <button class="btn-history" onclick="toggleHistory()">⏱ History</button>
+    <button class="btn-config" id="btn-appconfig" onclick="toggleAppConfig()" title="App Configuration">⚙ Config</button>
+    <button class="btn-theme" id="btn-theme" onclick="cycleTheme()" title="Toggle theme"></button>
+  </div>
+</div>
+
+<div class="tabbar" id="tabbar"></div>
+
+<div class="main">
+  <div id="empty-state" class="panel">
+    <div class="empty-state">
+      <div class="big">⚡</div>
+      <div>No pipelines running. Click <strong>+ New Task</strong> to start.</div>
+    </div>
+  </div>
+  <div id="panel-container" class="panel hidden"></div>
+</div>
+
+<!-- History panel -->
+<div id="history-panel" class="history-panel">
+  <div class="history-header">
+    <h2>Session History</h2>
+    <button class="btn-close-history" onclick="toggleHistory()">&times;</button>
+  </div>
+  <div class="history-search">
+    <input type="text" id="history-search-input" placeholder="Search sessions..."
+           oninput="onHistorySearch()" />
+  </div>
+  <div class="history-list" id="history-list">
+    <div class="history-empty">Loading...</div>
+  </div>
+  <div class="history-load-more" id="history-load-more" style="display:none">
+    <button class="btn-load-more" onclick="loadMoreHistory()">Load more</button>
+  </div>
+</div>
+
+<!-- MCP Servers panel (separate from coding folder settings) -->
+<div id="mcp-panel" class="settings-panel">
+  <div class="settings-header">
+    <h2>🔌 MCP Servers</h2>
+    <button class="btn-close-settings" onclick="closeMcpPanel()">&times;</button>
+  </div>
+  <div class="settings-body">
+    <div class="settings-field">
+      <div class="field-hint" style="margin-bottom:8px">
+        MCP servers provide real-time context to agents during planning and coding.
+        Active servers are called before each LLM invocation — results are injected
+        as context into the prompt. Inactive servers are skipped.
+      </div>
+      <div id="settings-mcp-servers">
+        <div style="font-size:11px;color:var(--text-dim)">Loading...</div>
+      </div>
+    </div>
+  </div>
+  <div class="settings-footer">
+    <button class="btn-close-settings" onclick="closeMcpPanel()">Close</button>
+  </div>
+</div>
+
+<!-- Settings panel (code base path + repo status) — keep existing -->
+<div id="settings-panel" class="settings-panel">
+  <div class="settings-header">
+    <h2>⚙ Settings</h2>
+    <button class="btn-close-settings" onclick="closeSettings()">&times;</button>
+  </div>
+  <div class="settings-body">
+    <div class="settings-field">
+      <label>Coding Folder (LOCAL_DEV_CODE_BASE)</label>
+      <input type="text" id="settings-codepath" placeholder="~/projects or /workspace/myteam"
+             oninput="onSettingsPathInput()" />
+      <div class="field-hint" id="settings-path-hint">Folder containing all your source repos as subfolders.</div>
+    </div>
+    <div class="settings-field">
+      <label>Repository Status</label>
+      <div class="settings-repos" id="settings-repos"></div>
+    </div>
+    <div class="settings-field">
+      <label>Per-repo overrides</label>
+      <div class="field-hint">To point a single repo to a different path, add<br>
+        <code style="font-family:var(--font-mono);font-size:10px">REPO_sourcing_event_service=/custom/path</code><br>
+        to your <code style="font-family:var(--font-mono);font-size:10px">.env</code> file and restart the server.
+      </div>
+    </div>
+  </div>
+  <div class="settings-footer">
+    <button class="btn-close-settings" onclick="closeSettings()">Cancel</button>
+    <button class="btn-save-settings" onclick="saveSettings()">Save & Apply</button>
+  </div>
+</div>
+
+<!-- App Config panel (full settings from .env / SQLite) -->
+<div id="appconfig-panel" class="settings-panel" style="width:480px">
+  <div class="settings-header">
+    <h2>🔧 App Configuration</h2>
+    <button class="btn-close-settings" onclick="closeAppConfig()">&times;</button>
+  </div>
+  <!-- Section tabs -->
+  <div style="display:flex;gap:6px;padding:10px 16px 0;flex-shrink:0">
+    <button id="stab-basic" onclick="switchConfigTab('basic')"
+      style="flex:1;padding:6px 12px;font-size:12px;border:1px solid var(--accent);border-radius:6px;cursor:pointer;background:var(--accent);color:#fff;font-weight:600;transition:all .15s">
+      Basic
+    </button>
+    <button id="stab-advanced" onclick="switchConfigTab('advanced')"
+      style="flex:1;padding:6px 12px;font-size:12px;border:1px solid var(--border);border-radius:6px;cursor:pointer;background:var(--surface);color:var(--text-dim);font-weight:500;transition:all .15s">
+      Advanced
+    </button>
+    <button id="stab-pro" onclick="switchConfigTab('pro')"
+      style="flex:1;padding:6px 12px;font-size:12px;border:1px solid var(--border);border-radius:6px;cursor:pointer;background:var(--surface);color:var(--text-dim);font-weight:500;transition:all .15s">
+      ⚡ Pro
+    </button>
+  </div>
+  <div class="settings-body" id="appconfig-fields">
+    <div style="font-size:11px;color:var(--text-dim);text-align:center;padding:24px">Loading...</div>
+  </div>
+  <div class="settings-footer">
+    <div style="font-size:10px;color:var(--text-dim);flex:1">Values saved to DB override .env at runtime</div>
+    <button class="btn-close-settings" onclick="closeAppConfig()">Cancel</button>
+    <button class="btn-save-settings" onclick="saveAppConfig()">💾 Save & Apply</button>
+  </div>
+</div>
+
+<!-- Setup gate — shown when LOCAL_DEV_CODE_BASE is not configured -->
+<div id="setup-gate" class="setup-gate hidden">
+  <div class="setup-gate-box">
+    <h2>📁 Set Your Coding Folder</h2>
+    <p>The pipeline needs to know where your source repositories live so it can scan them,
+       write code changes, and run tests.</p>
+    <input type="text" id="gate-codepath" placeholder="~/nexusdev  or  ~/projects  or  /workspace/myteam"
+           oninput="onGatePathInput()" />
+    <div class="setup-gate-hint" id="gate-hint">Enter the folder that contains your repos as subfolders.</div>
+    <button class="btn-setup-save" onclick="saveGatePath()">Save & Continue</button>
+  </div>
+</div>
+
+<!-- New task modal -->
+<div id="modal" class="modal-overlay hidden">
+  <div class="modal">
+    <h2>Start New Pipeline</h2>
+    <div class="modal-tabs">
+      <div class="modal-tab active" id="tab-jira" onclick="switchInputMode('jira')">Jira Ticket</div>
+      <div class="modal-tab" id="tab-text" onclick="switchInputMode('text')">Plain Text</div>
+    </div>
+    <div id="input-jira">
+      <div class="jira-search-wrap">
+        <input type="text" id="ticket-input" placeholder="Add Jira ID like ARBSS-12345 or full URL"
+               oninput="onJiraInput(this.value)" onkeydown="onJiraKeydown(event)" autocomplete="off" />
+        <div id="jira-dropdown" class="jira-dropdown" style="display:none"></div>
+      </div>
+      <div id="jira-status-hint" class="jira-status-hint"></div>
+      <div id="jira-ticket-preview" class="jira-ticket-preview">
+        <div id="jira-ticket-fetching" class="jira-ticket-fetching" style="display:none">
+          <div class="busy-spinner"></div><span>Fetching ticket details...</span>
+        </div>
+        <div id="jira-ticket-content" style="display:none">
+          <div class="jira-ticket-header">
+            <span id="jira-preview-id" class="jira-ticket-id"></span>
+            <span id="jira-preview-summary" class="jira-ticket-summary"></span>
+          </div>
+          <div id="jira-preview-meta" class="jira-ticket-meta"></div>
+          <div id="jira-subtask-list" class="jira-subtask-list"></div>
+        </div>
+      </div>
+    </div>
+    <div id="input-text" class="hidden">
+      <div id="text-input" class="at-input modal-input" contenteditable="true" data-at-input="text"
+           data-placeholder="Describe the change... Use @filename to reference files from active repos."></div>
+    </div>
+    <!-- Guidelines — shown for both Jira and plain text, optional -->
+    <div class="guidelines-section">
+      <div class="guidelines-header">
+        <span class="guidelines-title">📋 Guidelines <span style="font-weight:400;font-size:10px">(optional — LLM will follow these)</span></span>
+        <button class="btn-cancel" onclick="document.getElementById('guideline-upload-input').click()" type="button">+ Upload .md</button>
+        <input type="file" id="guideline-upload-input" accept=".md,.txt" style="display:none" onchange="uploadGuideline(this)" />
+      </div>
+      <div id="guidelines-list" class="guidelines-list">
+        <div style="font-size:11px;color:var(--text-dim)">Loading...</div>
+      </div>
+    </div>
+    <div class="modal-actions">
+      <button class="btn-cancel" onclick="hideModal()">Cancel</button>
+      <button class="btn-start" onclick="startPipeline()">Start Pipeline</button>
+    </div>
+  </div>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>
