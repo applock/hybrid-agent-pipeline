@@ -102,4 +102,4 @@ open http://localhost:7000
 
 ## License
 
-See [LICENSE](LICENSE).
+No License
