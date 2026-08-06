@@ -1,0 +1,233 @@
+# Pipeline Topology Configuration
+#
+# Edit this file to add, remove, or reorder agents.
+# No Python graph code changes needed — graph_loader.py reads this at startup.
+#
+# TO ADD AN AGENT:
+#   1. Create src/agents/<category>/my_agent.py with a run(state) function
+#   2. Add entry under `nodes:`
+#   3. Add or update `edges:` / `conditional_edges:` to route through it
+#   4. Restart the server
+#
+# TO REMOVE AN AGENT:
+#   1. Delete its entry from `nodes:`
+#   2. Update `edges:` / `conditional_edges:` to skip it
+#   3. Restart
+
+state_schema: src.core.state.PipelineState
+
+nodes:
+  # ── Input routing ──────────────────────────────────────────────────────────
+  - name: input_router
+    function: src.agents.ingestion.input_router.run
+
+  - name: jira_parser
+    function: src.agents.ingestion.jira_parser.run
+    model: planning-llm
+
+  - name: plain_text_input
+    function: src.agents.ingestion.plain_text_input.run
+    model: planning-llm
+
+  # ── Requirements approval gate (human-in-the-loop) ─────────────────────────
+  - name: requirements_approval
+    function: src.agents.planning.requirements_approval.run
+
+  # ── Feasibility + planning ─────────────────────────────────────────────────
+  - name: feasibility_scanner
+    function: src.agents.planning.feasibility_scanner.run
+    model: planning-llm
+
+  - name: task_planner
+    function: src.agents.planning.task_planner.run
+    model: planning-llm
+
+  # ── Planning approval gate (pre-worker human review) ──────────────────────
+  - name: planning_approval
+    function: src.agents.planning.planning_approval.run
+
+  # ── Start workers — dedicated fan-out node, only reached after explicit approval ──
+  - name: start_workers
+    function: src.agents.planning.task_planner.start_workers_passthrough
+
+  # ── Parallel coding workers ────────────────────────────────────────────────
+  - name: code_worker
+    function: src.agents.execution.code_worker.run
+    model: coding-llm
+    parallel: true          # uses LangGraph Send API — one instance per repo
+
+  # ── File write approval gate (per-file user review) ────────────────────────
+  - name: file_handler
+    function: src.agents.execution.file_handler.run
+
+  # ── Checkstyle gate #1: after coding, before tests ─────────────────────────
+  # checkstyle_checker.run is reused for all 3 nodes; decide_* functions differ
+  - name: checkstyle_after_code
+    function: src.agents.execution.checkstyle_checker.run
+    model: planning-llm
+
+  # ── Parallel test agents ───────────────────────────────────────────────────
+  - name: test_agent
+    function: src.agents.execution.test_agent.run
+    model: planning-llm
+    parallel: true
+
+  # ── Checkstyle gate #2: after tests, before overseer ──────────────────────
+  - name: checkstyle_after_tests
+    function: src.agents.execution.checkstyle_checker.run
+    model: planning-llm
+
+  # ── Quality evaluation ─────────────────────────────────────────────────────
+  - name: overseer
+    function: src.agents.audit.overseer.run
+    model: expert-llm
+
+  # ── Coverage gate ──────────────────────────────────────────────────────────
+  - name: coverage_checker
+    function: src.agents.audit.coverage_checker.run
+    model: planning-llm
+
+  # ── Independent Claude Code review ────────────────────────────────────────
+  - name: code_reviewer
+    function: src.agents.audit.code_reviewer.run
+    model: expert-llm
+
+  # ── Apply review comments ──────────────────────────────────────────────────
+  - name: review_implementer
+    function: src.agents.execution.review_implementer.run
+    model: coding-llm
+
+  # ── Checkstyle gate #3: after review edits ────────────────────────────────
+  - name: checkstyle_after_review
+    function: src.agents.execution.checkstyle_checker.run
+    model: planning-llm
+
+  # ── Final build + commit ───────────────────────────────────────────────────
+  - name: final_gate
+    function: src.agents.audit.final_gate.run
+    model: planning-llm
+
+entry_point: input_router
+
+edges:
+  # Input → parsers
+  # (routed by input_router conditional_edge below)
+
+  # Both parsers → approval gate
+  - from: jira_parser
+    to: requirements_approval
+  - from: plain_text_input
+    to: requirements_approval
+
+  # Approval → feasibility (only when approved; conditional handles rework/wait)
+  # feasibility → planning
+  - from: feasibility_scanner
+    to: task_planner
+
+  # Checkstyle #1 clean → test agents
+  - from: checkstyle_after_code
+    router: src.agents.planning.task_planner.route_to_test_agents
+    is_send_router: true
+
+  # Checkstyle #2 clean → overseer
+  - from: checkstyle_after_tests
+    to: overseer
+
+  # Coverage clean → code review
+  - from: coverage_checker
+    to: code_reviewer
+
+  # Code review → apply review comments
+  - from: code_reviewer
+    to: review_implementer
+
+  # Review implementer → checkstyle #3 (always check style after edits)
+  - from: review_implementer
+    to: checkstyle_after_review
+
+  # Code worker → file_handler (user reviews files before writing)
+  - from: code_worker
+    to: file_handler
+
+conditional_edges:
+  # Route jira vs plain-text
+  - from: input_router
+    router: src.agents.ingestion.input_router.decide
+    mapping:
+      jira: jira_parser
+      text: plain_text_input
+
+  # Approval gate: proceed | rework back to correct parser
+  # Note: "wait" self-loop removed — interrupt_before handles the pause instead
+  - from: requirements_approval
+    router: src.agents.planning.requirements_approval.decide
+    mapping:
+      proceed: feasibility_scanner
+      rework_jira: jira_parser
+      rework_text: plain_text_input
+
+  # task_planner routes by context:
+  # - plan not yet approved (first run or replan) → planning_approval (human gate)
+  # - plan already approved (overseer rework) → start_workers (skip gate)
+  - from: task_planner
+    router: src.agents.planning.task_planner.route_task_planner_context
+    mapping:
+      review: planning_approval
+      workers: start_workers
+
+  # planning_approval: approved → start_workers, replan → task_planner, escalate → end
+  - from: planning_approval
+    router: src.agents.planning.planning_approval.decide
+    mapping:
+      proceed: start_workers
+      replan: task_planner
+      escalate: __end__
+
+  # start_workers: dedicated Send fan-out node — only reached on explicit approval
+  - from: start_workers
+    router: src.agents.planning.task_planner.route_to_workers
+    is_send_router: true
+
+  # File handler: write (all decided) → checkstyle; rework → code_worker
+  - from: file_handler
+    router: src.agents.execution.file_handler.decide
+    mapping:
+      write: checkstyle_after_code
+      rework: code_worker
+
+  # Checkstyle #2: violations → back to test_agent; clean → proceed
+  - from: test_agent
+    router: src.agents.execution.checkstyle_checker.decide_after_tests
+    mapping:
+      pass: checkstyle_after_tests
+      rework: test_agent
+
+  # Overseer: done → coverage; rework → task_planner; escalate → end
+  - from: overseer
+    router: src.agents.audit.overseer.decide
+    mapping:
+      done: coverage_checker
+      rework: task_planner
+      escalate: __end__
+
+  # Coverage: pass → reviewer; low coverage → back to test_agent
+  - from: coverage_checker
+    router: src.agents.audit.coverage_checker.decide
+    mapping:
+      pass: code_reviewer
+      rework: test_agent
+
+  # Checkstyle #3: violations → back to review_implementer; clean → final gate
+  - from: checkstyle_after_review
+    router: src.agents.execution.checkstyle_checker.decide_after_review
+    mapping:
+      pass: final_gate
+      rework: review_implementer
+
+  # Final gate: build passes → done; fails → retry review_implementer; escalate
+  - from: final_gate
+    router: src.agents.audit.final_gate.decide
+    mapping:
+      done: __end__
+      rework: review_implementer
+      escalate: __end__
